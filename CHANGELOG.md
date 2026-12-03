@@ -13,6 +13,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   palette alpha uses `usize::MAX - 5`, while metadata blobs retain `MAX - 4`.
   These differ from upstream's new allocations to preserve the fork's ABI.
 
+- `FilterEffect::primitive_subregions(bounds)` — the concrete
+  subregion of every primitive per Filter Effects §9.4 (filter region,
+  or the union of the referenced primitives' subregions, with explicit
+  components applied in the effect's primitive units).
+- `GaplessInfo::keep_range(frame_start, frame_len, decoded_total)` —
+  the part of one decoded frame to keep while trimming a playing
+  stream — and `GaplessInfo::rescaled(from_rate, to_rate)` for stages
+  that change the sample rate.
+- `DisplayMatrix::then` (track matrix ∘ movie matrix, exact in the
+  stored fixed-point formats, rounding to nearest, saturating),
+  `VideoGeometry::pixel_aspect_for_display` and
+  `VideoGeometry::display_aspect` (sample shape ↔ display size / frame
+  aspect ratio).
+- `stream_params` group in the `primitives` bench
+  (`CodecParameters::clone`, `merge_output_params` changed /
+  unchanged).
+- **Filter effects in the vector scene** — `Node::Filter(FilterNode)`
+  applies a `FilterEffect` (filter region + units, ordered
+  `FilterPrimitive` list, the paints behind the fill / stroke inputs)
+  to a subtree. Each primitive carries a typed `FilterPrimitiveKind`
+  (`Blend`, `ColorMatrix`, `ComponentTransfer`, `Composite`,
+  `ConvolveMatrix`, `DiffuseLighting`, `DisplacementMap`, `DropShadow`,
+  `Flood`, `GaussianBlur`, `Image`, `Merge`, `Morphology`, `Offset`,
+  `SpecularLighting`, `Tile`, `Turbulence`), its `FilterInput`s
+  (`Previous`, the six standard inputs, `Result(index)`), a
+  `FilterSubregion` and a `ColorInterpolation` space. Supporting types
+  `BlendMode`, `ColorMatrixKind`, `TransferFunction` (with `apply`),
+  `CompositeOperator`, `EdgeMode`, `ColorChannel`,
+  `MorphologyOperator`, `TurbulenceKind`, `LightSource`, `FilterUnits`.
+  `FilterEffect::validate` checks arity / reference order / kernel
+  shape; `resolve_input`, `reads` and `region_in` serve rasterisers.
+  Model and defaults follow the W3C Filter Effects Module Level 1.
+- **Shapes with stroke extras** — `Node::Shape(ShapeNode)` wraps a
+  `PathNode` and adds `non_scaling_stroke`, vertex `Markers` (`start` /
+  `mid` / `end`, each an `Arc<Marker>` with content, view box,
+  reference point, viewport size, `MarkerUnits`, `MarkerOrient`, clip
+  flag, and `Marker::placement` composing the SVG 2 §13.7.4 transform
+  chain) and a `PaintOrder` of `PaintLayer`s. `ShapeNode::into_node`
+  degrades to `Node::Path` when nothing extra is set. These live on a
+  new node rather than on `Stroke` / `PathNode` because sibling crates
+  build both with struct literals.
+- `vector::PreserveAspectRatio` / `AspectAlign` with
+  `viewport_transform` (SVG 2 §8.2), shared by markers and the image
+  filter primitive.
+- **Conic (sweep) gradient paint** — `vector::ConicGradient` (`center`,
+  `start_angle`, `stops`, `spread`, a gradient-space → user-space
+  `transform`; `offset_at(point)` defines the angle → offset mapping)
+  and the `Paint::ConicGradient` variant. `Paint` was already
+  `#[non_exhaustive]`; consumers that do not know the variant fall
+  through their wildcard arm.
+- **Video stream geometry** — new module `geometry` and
+  `CodecParameters::geometry: VideoGeometry` (all parts optional,
+  default unspecified): `pixel_aspect: Option<Rational>`;
+  `clean_aperture: Option<CleanAperture>` (the four fractions of the
+  ISO/IEC 14496-12 §12.1.4 `clap` box, with `centered`, `from_crop`,
+  `is_valid`, `rect_in` → `ApertureRect` / `to_integer`);
+  `field_order: FieldOrder` (`Unspecified` / `Progressive` / `TopFirst`
+  / `BottomFirst` / `TopDisplayedBottomStored` /
+  `BottomDisplayedTopStored` / `Interlaced`, with `Field`,
+  `first_displayed`, `first_stored`, `from_fields`, and
+  `from_field_atom` / `to_field_atom` for the QuickTime `fiel` byte
+  pair); `display_matrix: Option<DisplayMatrix>` (the §6.2.2 3×3 matrix
+  in stored fixed-point form: `from_fixed` / `to_fixed`, `apply`,
+  `linear`, `translation`, `rotation_degrees_cw`, `is_affine`,
+  `orientation`) and `DisplayOrientation` (mirror + clockwise quarter
+  turns: `then`, `inverse`, `output_size`, `from_degrees_cw`,
+  `DisplayMatrix::from_orientation[_in]`). `VideoGeometry::or` merges
+  field-wise and `display_size(w, h)` resolves aperture + aspect ratio
+  + orientation.
+- **Gapless trim record** — new module `gapless` and
+  `CodecParameters::gapless: GaplessInfo` (`priming`, `padding`,
+  `valid_samples`, all optional; `valid_range`,
+  `resolved_valid_samples`, `resolved_padding`, `or`).
+- `CodecParameters` builders `with_geometry`, `with_pixel_aspect`,
+  `with_clean_aperture`, `with_field_order`, `with_display_matrix`,
+  `with_gapless`, `with_priming_samples`, `with_padding_samples`, and
+  `display_size()`. `merge_output_params` folds both records in
+  field-wise (decoder's specified parts over the container's), so they
+  travel through `OutputParamsWatch` and the `Frame::StreamParams`
+  event unchanged; `matches_core` ignores them. `CodecParameters` was
+  already `#[non_exhaustive]`.
+
 - **Height, wide, bottom and second-LFE speaker positions** on
   `ChannelPosition`: `WideLeft` / `WideRight` (Lw / Rw), `TopSideLeft` /
   `TopSideRight` (Tsl / Tsr), `TopFrontCenter`, `TopCenter`,

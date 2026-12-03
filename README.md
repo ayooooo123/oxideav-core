@@ -46,6 +46,10 @@ pure-Rust media framework:
   what a decoder / encoder consumes, including the stream's
   `color_signal`, its `layers` description and its metadata `blobs`
   (ICC / Exif / XMP / IPTC / cover art / custom).
+  Video streams also carry their display `geometry` (pixel aspect
+  ratio, clean aperture, field order, rotation / mirroring — see
+  [Video geometry](#video-geometry)) and audio streams their `gapless`
+  trim counts ([Gapless audio](#gapless-audio)).
   A stream's `pixel_format` is the container's claim; a decoder that
   knows what it will emit (configuration record, negotiated hardware
   session, fixed output policy) states the fact with
@@ -255,6 +259,95 @@ Both features are strictly additive: no existing field, signature or
 variant changed, `VideoFrame` remains constructible by struct literal,
 and `CodecParameters` gained its two fields behind its existing
 `#[non_exhaustive]` marker.
+
+## Video geometry
+
+How a stream's sample grid reaches a screen is stream metadata, not
+pixel data. Module `geometry` types the four facts and
+`CodecParameters::geometry: VideoGeometry` carries them; every part is
+optional and defaults to "unspecified".
+
+| part | type | meaning |
+|---|---|---|
+| `pixel_aspect` | `Option<Rational>` | sample width / height (`hSpacing / vSpacing` of ISO/IEC 14496-12 §12.1.4); `None` ⇒ assume square |
+| `clean_aperture` | `Option<CleanAperture>` | displayed sub-rectangle as exact width / height fractions plus the centre offset from the picture centre (the `clap` box); `CleanAperture::from_crop` / `rect_in(w, h)` convert to and from a left / top / width / height rectangle with sub-pixel precision |
+| `field_order` | `FieldOrder` | `Unspecified`, `Progressive`, `TopFirst`, `BottomFirst`, the two displayed-vs-stored cross orders, `Interlaced` (order unknown); `from_field_atom` / `to_field_atom` map the QuickTime `fiel` byte pair |
+| `display_matrix` | `Option<DisplayMatrix>` | the 3×3 frame → surface matrix of §6.2.2 in its stored fixed-point form (`from_fixed` / `to_fixed` round-trip exactly); `orientation()` reduces it to a `DisplayOrientation` — horizontal mirror, then 0 / 90 / 180 / 270° clockwise — when it is one of those eight, and `DisplayMatrix::from_orientation[_in]` builds them |
+
+`DisplayMatrix::then` composes a track matrix with the movie matrix in
+fixed point; `VideoGeometry::pixel_aspect_for_display` and
+`display_aspect` convert between a sample shape and a display size or
+frame aspect ratio (4:3, 16:9) for formats that state the latter.
+
+`CodecParameters` builders: `with_geometry`, `with_pixel_aspect`,
+`with_clean_aperture`, `with_field_order`, `with_display_matrix`
+(accepts a matrix or an orientation). `CodecParameters::display_size()`
+answers the size in square pixels after aperture, aspect ratio and
+orientation. `merge_output_params` folds a decoder's answer in
+field-wise (`VideoGeometry::or`), so a mid-stream change rides the
+existing `Frame::StreamParams` event; the framework itself never
+crops, scales or rotates samples.
+
+## Gapless audio
+
+`CodecParameters::gapless: GaplessInfo` states how many decoded samples
+to drop at each end so exactly the source signal remains: `priming`
+(encoder delay / pre-skip), `padding` (remainder of the last packet)
+and, for formats that state a length instead, `valid_samples`. Counts
+are samples per channel at the stream's `sample_rate` and describe the
+output of whoever fills them in — a decoder that trims by itself
+reports `0`, and the field-wise merge (`GaplessInfo::or`) then tells
+downstream stages nothing is left to trim.
+`GaplessInfo::valid_range(decoded_samples)` resolves the three into a
+clamped index range. `keep_range(frame_start, frame_len, total)` answers
+the same per decoded frame for a player trimming as it goes, and
+`rescaled(from_rate, to_rate)` keeps the counts true across a
+resampler. Builders: `with_gapless`, `with_priming_samples`,
+`with_padding_samples`.
+
+Cost of the two records, `cargo bench --bench primitives --
+stream_params` (Apple M-series, medians of three runs, other builds
+running): `CodecParameters::clone` 35.8 → 39.0 ns;
+`merge_output_params` with nothing to change 2.4 → 3.5 ns (6.9 ns
+before the merge learned to skip records the decoder left
+unspecified). Both run per stream or per shape change, never per
+frame.
+
+## Vector scene
+
+Module `vector` is the resolution-independent scene every vector
+producer (SVG, PDF, text shaping) and consumer (rasteriser, writers)
+agrees on: a `VectorFrame` holding a tree of `Node`s. `Node` and
+`Paint` are `#[non_exhaustive]`; a consumer handles what it knows and
+skips the rest through its wildcard arm.
+
+| node | carries |
+|---|---|
+| `Path(PathNode)` | geometry, fill `Paint`, `Stroke`, fill rule |
+| `Shape(ShapeNode)` | a `PathNode` plus `non_scaling_stroke`, vertex `Markers` and a `PaintOrder`; rendering `.path` alone is the fallback |
+| `Group(Group)` | transform, opacity, clip, children, cache key |
+| `Image(ImageRef)` | an embedded raster frame |
+| `SoftMask { .. }` | luminance / alpha mask over a subtree |
+| `Filter(FilterNode)` | a subtree rendered through a `FilterEffect` |
+
+* **Paints** — `Solid`, `LinearGradient`, `RadialGradient`,
+  `ConicGradient` (stops laid out by angle around a centre;
+  `ConicGradient::offset_at` fixes the angle → offset mapping so
+  producers and rasterisers agree).
+* **Filter effects** — a `FilterEffect` is a filter region plus an
+  ordered list of `FilterPrimitive`s, each with a typed
+  `FilterPrimitiveKind` (the seventeen primitives of the W3C Filter
+  Effects Module Level 1, from `GaussianBlur` to `Turbulence`), its
+  `FilterInput`s (`SourceGraphic`, `SourceAlpha`, backdrop, fill /
+  stroke paint, `Previous`, or `Result(index)` of an earlier
+  primitive), a subregion and a colour-interpolation space.
+  `FilterEffect::validate()` rejects malformed graphs;
+  `resolve_input` / `reads` / `region_in` / `primitive_subregions`
+  are the rasteriser-side helpers. Effects are shared behind `Arc`.
+* **Markers** — a `Marker` is a drawing with a view box, a reference
+  point, a viewport in stroke-width or user units and an orientation
+  rule; `Marker::placement(position, vertex, direction, stroke_width)`
+  returns the content → user-space transform for one instance.
 
 ## Container metadata
 
