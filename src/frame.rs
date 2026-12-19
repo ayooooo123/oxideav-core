@@ -6,6 +6,49 @@ use crate::signal::ColorSignal;
 use crate::subtitle::SubtitleCue;
 use crate::vector::VectorFrame;
 
+/// One decoder output. A picture may keep the decoder's original storage;
+/// all other outputs (including format changes) use the ordinary frame API.
+pub enum DecodedFrame {
+    /// An ordinary frame, moved without copying.
+    Owned(Frame),
+    /// Read-only video with storage independent of the decoder.
+    Picture(Box<dyn VideoPicture>),
+}
+
+/// A self-contained, read-only picture in the decoder's reported pixel
+/// format. Plane order matches [`VideoFrame::image_planes`]. Implementations
+/// must keep the bytes alive across further decoding, reset and decoder drop.
+/// Use an ordinary frame for formats requiring extra side-channel records.
+pub trait VideoPicture: Send {
+    /// Presentation timestamp in the stream time base.
+    fn pts(&self) -> Option<i64>;
+    /// Number of image planes.
+    fn plane_count(&self) -> usize;
+    /// Visible rows in a plane, or zero for an invalid index.
+    fn rows(&self, plane: usize) -> usize;
+    /// One visible row in display order, never including stride padding.
+    /// Returns `None` for an invalid plane or row.
+    fn row(&self, plane: usize, row: usize) -> Option<&[u8]>;
+    /// Storage pinned by this picture, including non-visible buffer space.
+    fn retained_bytes(&self) -> usize;
+
+    /// Pack visible rows for a consumer that requires owned, mutable planes.
+    fn to_video_frame(&self) -> VideoFrame {
+        let planes = (0..self.plane_count())
+            .map(|i| {
+                let rows = self.rows(i);
+                let stride = self.row(i, 0).expect("empty image plane").len();
+                let mut data = Vec::with_capacity(rows * stride);
+                for y in 0..rows {
+                    data.extend_from_slice(self.row(i, y).expect("missing image row"));
+                }
+                VideoPlane { stride, data }
+            })
+            .collect();
+        VideoFrame { pts: self.pts(), planes }
+    }
+}
+
 /// A decoded chunk of uncompressed data: either audio samples, a video
 /// picture, (for subtitle streams) a single styled cue, a vector frame —
 /// or the in-band [`StreamParams`](Self::StreamParams) event announcing

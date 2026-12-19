@@ -86,6 +86,14 @@ pub trait Decoder: Send {
     /// information.
     fn receive_frame(&mut self) -> Result<Frame>;
 
+    /// Pull from the same queue as [`Self::receive_frame`], allowing the
+    /// decoder to return a read-only picture instead of copying its pixels.
+    /// Ordering, format events, draining and errors are identical. Wrappers
+    /// should forward this method to preserve the decoder's storage.
+    fn receive_decoded(&mut self) -> Result<crate::DecodedFrame> {
+        self.receive_frame().map(crate::DecodedFrame::Owned)
+    }
+
     /// Pull the next decoded frame as an arena-backed [`arena::sync::Frame`].
     ///
     /// Decoders that build their output through an

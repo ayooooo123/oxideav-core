@@ -68,7 +68,7 @@ pub use filter::{FilterContext, PortParams, PortSpec, StreamFilter};
 pub use format::{
     ChannelLayout, ChannelPosition, MediaType, ParseChannelLayoutError, PixelFormat, SampleFormat,
 };
-pub use frame::{AudioFrame, Frame, VideoFrame, VideoPlane};
+pub use frame::{AudioFrame, DecodedFrame, Frame, VideoFrame, VideoPicture, VideoPlane};
 pub use gapless::GaplessInfo;
 pub use geometry::{
     ApertureRect, CleanAperture, DisplayMatrix, DisplayOrientation, Field, FieldOrder,
