@@ -22,6 +22,11 @@ pub enum DecodedFrame {
 pub trait VideoPicture: Send {
     /// Presentation timestamp in the stream time base.
     fn pts(&self) -> Option<i64>;
+    /// Duration of the input that produced this picture, in stream ticks.
+    /// This follows presentation order even when workers finish out of order.
+    fn duration_ticks(&self) -> Option<i64> {
+        None
+    }
     /// Number of image planes.
     fn plane_count(&self) -> usize;
     /// Visible rows in a plane, or zero for an invalid index.
@@ -45,7 +50,10 @@ pub trait VideoPicture: Send {
                 VideoPlane { stride, data }
             })
             .collect();
-        VideoFrame { pts: self.pts(), planes }
+        VideoFrame {
+            pts: self.pts(),
+            planes,
+        }
     }
 }
 
@@ -64,6 +72,15 @@ pub enum Frame {
     Audio(AudioFrame),
     /// One uncompressed video picture.
     Video(VideoFrame),
+    /// Presentation time of a picture omitted at the caller's request
+    /// ([`crate::SharedPacket::preroll`]). Advance the presentation clock,
+    /// but do not report a decoded picture or grant readiness credit.
+    Preroll {
+        /// Timestamp in stream ticks.
+        pts: i64,
+        /// The producing packet's duration, also in stream ticks.
+        duration: Option<i64>,
+    },
     /// A single subtitle cue. Timing is carried inside the cue itself
     /// (`start_us`/`end_us`) so it's independent of container time bases,
     /// but the enclosing pipeline/muxer can still rescale via `pts` at
@@ -128,6 +145,7 @@ impl Frame {
         match self {
             Self::Audio(a) => a.pts,
             Self::Video(v) => v.pts,
+            Self::Preroll { pts, .. } => Some(*pts),
             Self::Subtitle(s) => Some(s.start_us),
             Self::Vector(v) => v.pts,
             Self::StreamParams(_) => None,
@@ -1742,7 +1760,9 @@ mod tests {
         for reverse in [false, true] {
             for rotation in 0..7 {
                 let mut f = base.clone();
-                if reverse { f.planes[1..].reverse(); }
+                if reverse {
+                    f.planes[1..].reverse();
+                }
                 f.planes[1..].rotate_left(rotation);
                 assert_eq!(f.image_plane_count(), 1);
                 assert_eq!(f.display_duration(), Some(duration));
@@ -1834,7 +1854,9 @@ mod tests {
         assert_eq!(f.display_duration(), Some(Duration::from_secs(15)));
         assert_eq!(f.layer(), Some(id));
         let wrapped = Frame::Video(f.clone());
-        let Frame::Video(v) = wrapped else { unreachable!("wrapped as Video above") };
+        let Frame::Video(v) = wrapped else {
+            unreachable!("wrapped as Video above")
+        };
         assert_eq!(v.display_duration(), Some(Duration::from_secs(15)));
     }
 
@@ -1855,7 +1877,11 @@ mod tests {
         };
         // Too short, too long, nanoseconds out of range: excluded from the
         // image planes but decoding to nothing.
-        for data in [vec![0u8; 11], vec![0u8; 13], [&[0u8; 8][..], &1_000_000_000u32.to_be_bytes()].concat()] {
+        for data in [
+            vec![0u8; 11],
+            vec![0u8; 13],
+            [&[0u8; 8][..], &1_000_000_000u32.to_be_bytes()].concat(),
+        ] {
             let f = record(data);
             assert_eq!(f.image_plane_count(), 1);
             assert_eq!(f.display_duration(), None);

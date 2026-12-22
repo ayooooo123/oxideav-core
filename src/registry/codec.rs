@@ -94,6 +94,13 @@ pub trait Decoder: Send {
         self.receive_frame().map(crate::DecodedFrame::Owned)
     }
 
+    /// True if `receive_decoded` associates timing with each video output
+    /// in display order. In this mode a missing PTS or duration must not
+    /// be filled from a later input packet that is still being decoded.
+    fn provides_output_timing(&self) -> bool {
+        false
+    }
+
     /// Pull the next decoded frame as an arena-backed [`arena::sync::Frame`].
     ///
     /// Decoders that build their output through an

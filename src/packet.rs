@@ -506,6 +506,12 @@ pub struct SharedPacket {
     pub flags: PacketFlags,
     /// Compressed payload.
     pub data: SharedBytes,
+    /// The caller needs prediction state and presentation timing, not pixels.
+    /// For each timed picture the decoder may return [`crate::Frame::Preroll`]
+    /// in presentation order instead of the picture. A decoder that ignores
+    /// the hint (including the bridge to `Packet`) returns normal pictures.
+    /// This never changes the meaning of `flags.discard`.
+    pub preroll: bool,
 }
 
 impl SharedPacket {
@@ -522,6 +528,7 @@ impl SharedPacket {
             duration: None,
             flags: PacketFlags::default(),
             data: data.into(),
+            preroll: false,
         }
     }
 
@@ -637,6 +644,7 @@ impl From<Packet> for SharedPacket {
             duration: p.duration,
             flags: p.flags,
             data: SharedBytes::from(p.data),
+            preroll: false,
         }
     }
 }
