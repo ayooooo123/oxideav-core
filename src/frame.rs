@@ -51,8 +51,7 @@ pub trait VideoPicture: Send {
 
 /// A decoded chunk of uncompressed data: either audio samples, a video
 /// picture, (for subtitle streams) a single styled cue, a vector frame —
-/// or the in-band [`StreamParams`](Self::StreamParams) event announcing
-/// a mid-stream change of the output shape.
+/// or an in-band event reporting a format change or seek progress.
 ///
 /// Marked `#[non_exhaustive]` — consumers that match on variants must
 /// include a wildcard arm. This lets the crate add new frame kinds (data
@@ -119,6 +118,15 @@ pub enum Frame {
     /// Boxed so the variant does not grow `Frame` (a [`CodecParameters`](crate::CodecParameters)
     /// is larger than every media variant).
     StreamParams(Box<crate::CodecParameters>),
+    /// A timed display picture discarded during seek preroll. Only
+    /// decoders explicitly configured to report progress emit these.
+    /// The event replaces the picture in output order once the work
+    /// needed to preserve references has completed. It carries no pixels
+    /// and does not announce a format change or presentation readiness.
+    PrerollComplete {
+        /// Presentation timestamp of the discarded picture, in stream ticks.
+        pts: i64,
+    },
 }
 
 impl Frame {
@@ -130,6 +138,7 @@ impl Frame {
             Self::Video(v) => v.pts,
             Self::Subtitle(s) => Some(s.start_us),
             Self::Vector(v) => v.pts,
+            Self::PrerollComplete { pts } => Some(*pts),
             Self::StreamParams(_) => None,
         }
     }

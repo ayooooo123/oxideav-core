@@ -84,6 +84,9 @@ pub trait Decoder: Send {
     /// [`flush`](Self::flush). Callers that do not care skip it
     /// ([`Frame::is_stream_params`]) — the counter carries the same
     /// information.
+    ///
+    /// A decoder opted into preroll reporting can also emit
+    /// [`Frame::PrerollComplete`] for discarded, timed video pictures.
     fn receive_frame(&mut self) -> Result<Frame>;
 
     /// Pull from the same queue as [`Self::receive_frame`], allowing the
@@ -117,7 +120,8 @@ pub trait Decoder: Send {
     /// gains one. Until then, audio decoders should keep using
     /// [`Self::receive_frame`].
     ///
-    /// **[`Frame::StreamParams`] events** have no arena representation:
+    /// [`Frame::StreamParams`] and [`Frame::PrerollComplete`] events
+    /// have no arena representation:
     /// the default implementation consumes them and returns the next
     /// frame (whose [`arena::sync::FrameHeader`] carries the new shape);
     /// [`output_params`](Self::output_params) /
@@ -126,7 +130,7 @@ pub trait Decoder: Send {
     /// change.
     fn receive_arena_frame(&mut self) -> Result<arena::sync::Frame> {
         let mut frame = self.receive_frame()?;
-        while frame.is_stream_params() {
+        while matches!(frame, Frame::StreamParams(_) | Frame::PrerollComplete { .. }) {
             frame = self.receive_frame()?;
         }
         match frame {
